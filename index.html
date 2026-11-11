@@ -413,6 +413,7 @@
       <div class="dias-scroll" id="diasScroll"></div>
       <div id="cargandoFecha" class="day-note" style="display:none;">⏳ Consultando horarios disponibles…</div>
       <div id="diaInfo" class="day-note" style="display:none;"></div>
+      <div id="avisoDia" class="day-note" style="display:none; border:1px solid var(--brass); color:var(--brass-bright); font-weight:700; text-align:center;"></div>
       <div id="cerradoMsg" class="closed-msg" style="display:none;"></div>
 
       <div id="slotsWrap" style="display:none;">
@@ -593,6 +594,58 @@ const SCHEDULE = {
   // Domingo: 8:40am-12:00pm y 2:20pm-6:20pm
   0: {blocks: [{start: 8*60+40, end: 12*60}, {start: 14*60+20, end: 18*60+20}]},
 };
+
+/* =========================================================
+   DICIEMBRE 2026: horarios especiales, precio y apertura de turnos
+   ========================================================= */
+
+// Horario de la imagen: 7:20am-12:00pm y 2:20pm-9:40pm
+const BLOQUES_NAVIDAD = [
+  {start: 7*60+20, end: 12*60},
+  {start: 14*60+20, end: 21*60+40}
+];
+// 31 de diciembre: igual, pero la última cita es a las 8:20pm
+const BLOQUES_31_DIC = [
+  {start: 7*60+20, end: 12*60},
+  {start: 14*60+20, end: 20*60+20}
+];
+
+// Horarios por fecha exacta. Si una fecha está aquí, manda sobre el horario
+// normal de su día de la semana. (16-21 y 25-28 de diciembre usan el normal.)
+const SCHEDULE_ESPECIAL = {
+  "2026-12-22": {blocks: BLOQUES_NAVIDAD},
+  "2026-12-23": {blocks: BLOQUES_NAVIDAD},
+  "2026-12-24": {blocks: BLOQUES_NAVIDAD},
+  "2026-12-29": {blocks: BLOQUES_NAVIDAD},
+  "2026-12-30": {blocks: BLOQUES_NAVIDAD},
+  "2026-12-31": {blocks: BLOQUES_31_DIC},
+};
+
+// Aviso que se muestra cuando el cliente elige ese día.
+const AVISO_DIA = {
+  "2026-12-24": "Este día el corte vale $25.000",
+  "2026-12-31": "Este día el corte vale $25.000",
+};
+
+// Hasta el 15 de diciembre (inclusive) se muestran días; del 16 en adelante
+// NO se muestra nada hasta el 15 de diciembre a las 10:00 p.m. (hora de
+// Colombia, UTC-5). Desde ese momento se abren todos los turnos hasta el 31.
+const DIC_FECHA_MAX_ANTES = "2026-12-15";
+const DIC_FECHA_MAX_DESPUES = "2026-12-31";
+const DIC_APERTURA_MS = new Date("2026-12-15T22:00:00-05:00").getTime();
+
+// Última fecha que se puede ver/reservar, o null si no hay límite
+// (la regla se apaga sola después del 31 de diciembre de 2026).
+function fechaMaximaVisible(){
+  if(todayStr() > DIC_FECHA_MAX_DESPUES) return null;
+  return Date.now() >= DIC_APERTURA_MS ? DIC_FECHA_MAX_DESPUES : DIC_FECHA_MAX_ANTES;
+}
+
+// Horario que aplica a una fecha: el especial si existe, si no el normal.
+function getSchedule(dateStr){
+  if(SCHEDULE_ESPECIAL[dateStr]) return SCHEDULE_ESPECIAL[dateStr];
+  return SCHEDULE[dateFromStr(dateStr).getDay()];
+}
 
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
 const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
@@ -1066,8 +1119,7 @@ function shortDateLabel(dateStr){
 }
 
 function generateSlots(dateStr){
-  const day = dateFromStr(dateStr).getDay();
-  const sched = SCHEDULE[day];
+  const sched = getSchedule(dateStr);
   if(!sched) return [];
   const slots = [];
   sched.blocks.forEach(block => {
@@ -1210,6 +1262,7 @@ function resetClientView(){
   formWrap.style.display = "none";
   slotsWrap.style.display = "none";
   diaInfo.style.display = "none";
+  document.getElementById("avisoDia").style.display = "none";
   cerradoMsg.style.display = "none";
   document.getElementById("cargandoFecha").style.display = "none";
   if(currentUser && currentProfile) applyProfileToForm();
@@ -1228,10 +1281,12 @@ function renderDiasScroller(){
   const DIAS_CORTO = ["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"];
   const hoy = new Date();
   const DIAS_A_MOSTRAR = 30;
+  const maxFecha = fechaMaximaVisible();
 
   for(let i = 0; i < DIAS_A_MOSTRAR; i++){
     const d = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + i);
     const dateStr = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    if(maxFecha && dateStr > maxFecha) break; // más allá del límite: no se muestra nada
     const info = contarLibres(dateStr);
     const seleccionado = dateStr === fechaInput.value;
 
@@ -1281,12 +1336,19 @@ function renderClientDay(){
   slotsWrap.style.display = "none";
   diaInfo.style.display = "none";
   cerradoMsg.style.display = "none";
+  const avisoDia = document.getElementById("avisoDia");
+  avisoDia.style.display = "none";
 
   if(!dateStr) return;
 
   const blocked = isBlocked(dateStr);
   const day = dateFromStr(dateStr).getDay();
-  const sched = SCHEDULE[day];
+  const sched = getSchedule(dateStr);
+
+  if(AVISO_DIA[dateStr]){
+    avisoDia.textContent = AVISO_DIA[dateStr];
+    avisoDia.style.display = "block";
+  }
 
   diaInfo.style.display = "block";
   let horarioTexto = "sin horario";
@@ -1440,6 +1502,7 @@ btnReservar.addEventListener("click", () => {
       formWrap.style.display = "none";
       slotsWrap.style.display = "none";
       diaInfo.style.display = "none";
+      document.getElementById("avisoDia").style.display = "none";
       // Escondemos TODO el panel de reserva (días, horas, formulario) para que
       // el cliente vea solo el mensaje claro de "Tu cita ha sido confirmada".
       document.getElementById("reservaCard").style.display = "none";
@@ -2022,6 +2085,18 @@ refreshDataFromServer(); // trae los datos apenas carga la página
 // "ya tienes cita" se quite solo en cuanto corresponda, sin depender de
 // que llegue ningún dato nuevo ni de que el barbero haga nada.
 setInterval(() => { renderMisCitasAviso(); }, 60000);
+
+// Apertura automática de los turnos de diciembre: cuando llegue el 15 de
+// diciembre a las 10:00 p.m., la fecha máxima visible cambia y el scroller se
+// redibuja solo (únicamente en ese momento, para no mover el deslizador).
+let capVisibleActual = fechaMaximaVisible();
+setInterval(() => {
+  const nuevoCap = fechaMaximaVisible();
+  if(nuevoCap !== capVisibleActual){
+    capVisibleActual = nuevoCap;
+    renderDiasScroller();
+  }
+}, 30000);
 </script>
 </body>
 </html>
