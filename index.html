@@ -551,7 +551,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc,
-  collection, getDocs, runTransaction, onSnapshot
+  collection, getDocs, runTransaction, onSnapshot, query, where, getCountFromServer
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* =========================================================
@@ -913,7 +913,7 @@ function iniciarListenersUnaVez(){
   if(listenersIniciados) return;
   listenersIniciados = true;
 
-  onSnapshot(collection(db, "citas"), (snap) => {
+  onSnapshot(query(collection(db, "citas"), where("date", ">=", todayStr())), (snap) => {
     CITAS = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     primerSnapshotListo.citas = true;
     dataLoaded = true;
@@ -1558,6 +1558,7 @@ function checkPin(){
     if("Notification" in window && Notification.permission === "default"){
       Notification.requestPermission();
     }
+    cargarTotalRealizadas();
     refreshDataFromServer(refreshBarberPanel);
     if(pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(() => {
@@ -1629,8 +1630,17 @@ function refreshBarberPanel(){
 document.getElementById("resumenFecha").min = todayStr();
 document.getElementById("resumenFecha").addEventListener("change", renderListaCitas);
 
+// Total histórico de citas marcadas como "realizada": se cuenta en el servidor
+// (cuesta ~1 lectura en total) y luego se ajusta localmente al marcar nuevas.
+let totalRealizadas = null;
+function cargarTotalRealizadas(){
+  getCountFromServer(query(collection(db, "citas"), where("status", "==", "realizada")))
+    .then(r => { totalRealizadas = r.data().count; renderStats(); })
+    .catch(e => console.error("No se pudo contar realizadas:", e));
+}
+
 function renderStats(){
-  document.getElementById("statTotal").textContent = CITAS.length;
+  document.getElementById("statTotal").textContent = totalRealizadas === null ? "…" : totalRealizadas;
   const hoy = todayStr();
   document.getElementById("statHoy").textContent = CITAS.filter(a => a.date === hoy).length;
 
@@ -1791,6 +1801,7 @@ document.getElementById("listaCitas").addEventListener("click", (e) => {
   btn.disabled = true;
   updateDoc(doc(db, "citas", id), { status: val })
     .then(() => {
+      if(val === "realizada" && totalRealizadas !== null){ totalRealizadas++; renderStats(); }
       apiPost("actualizarEstado", { id: id, status: val }).catch(() => { /* respaldo best-effort */ });
       refreshDataFromServer(refreshBarberPanel);
     })
@@ -1998,7 +2009,7 @@ function renderHorasBloqueadas(){
 
 /* --- Buscar histórico --- */
 const historialFecha = document.getElementById("historialFecha");
-historialFecha.addEventListener("change", () => {
+historialFecha.addEventListener("change", async () => {
   const dateStr = historialFecha.value;
   const wrap = document.getElementById("historialResultado");
   wrap.innerHTML = "";
@@ -2012,7 +2023,16 @@ historialFecha.addEventListener("change", () => {
     wrap.appendChild(div);
   }
 
-  const dayAppts = CITAS.filter(a => a.date === dateStr).sort((a,b) => a.minutes - b.minutes);
+  let dayAppts = [];
+  try {
+    const snapH = await getDocs(query(collection(db, "citas"), where("date", "==", dateStr)));
+    dayAppts = snapH.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => a.minutes - b.minutes);
+  } catch(e){
+    console.error(e);
+    wrap.innerHTML = '<div class="empty">No se pudo consultar. Intenta de nuevo en un momento.</div>';
+    return;
+  }
+  if(historialFecha.value !== dateStr) return;
 
   if(dayAppts.length === 0){
     const empty = document.createElement("div");
